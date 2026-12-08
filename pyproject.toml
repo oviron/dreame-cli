@@ -43,8 +43,9 @@ packages = [
 ]
 
 [tool.hatch.build.targets.wheel.force-include]
-# settings.py reads these as source (they import Home Assistant, so they are not packages).
-"vendor/dreame-vacuum/custom_components/dreame_vacuum/const.py" = "dreame_cli/_ha/const.py"
-"vendor/dreame-vacuum/custom_components/dreame_vacuum/select.py" = "dreame_cli/_ha/select.py"
-"vendor/dreame-vacuum/custom_components/dreame_vacuum/switch.py" = "dreame_cli/_ha/switch.py"
-"vendor/dreame-vacuum/custom_components/dreame_vacuum/number.py" = "dreame_cli/_ha/number.py"
+# settings.discover() parses these HA integration files (siblings of dreame/ in the source tree). A wheel can't put them
+# at the site-packages root (select.py would shadow the stdlib module), so they ship inside dreame/ha_sources/.
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/const.py" = "dreame/ha_sources/const.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/select.py" = "dreame/ha_sources/select.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/switch.py" = "dreame/ha_sources/switch.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/number.py" = "dreame/ha_sources/number.py"
