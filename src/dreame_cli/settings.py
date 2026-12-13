@@ -30,7 +30,10 @@ from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_fi
 from dreame_cli import app_names
 from dreame_cli.cloud import DreameDevice, PropKey
 
-HA_DIR = Path(dreame.__file__).parent.parent  # custom_components/dreame_vacuum
+# Tasshack's entity tables (select/switch/number/const.py), read as source: next to the `dreame` package in a
+# checkout (custom_components/dreame_vacuum), or bundled as dreame_cli/_ha in an installed wheel.
+DREAME_DIR = Path(dreame.__file__).parent
+HA_DIR = DREAME_DIR.parent if (DREAME_DIR.parent / "const.py").exists() else Path(__file__).parent / "_ha"
 AUTO_SWITCH = DreameVacuumProperty.AUTO_SWITCH_SETTINGS
 SWITCH_WORDS = {"on": 1, "off": 0, "true": 1, "false": 0, "1": 1, "0": 0}
 SWITCH_OPTIONS = ["off", "on"]
@@ -113,6 +116,14 @@ def _entity_descriptions(src: str) -> list[dict[str, Any]]:
     return sorted(entries, key=lambda e: e["line"])
 
 
+def _status_name(hd: Any, name: str) -> Any:
+    """Tasshack's readable `<setting>_name`, or None: some of them raise on a model that leaves the raw value unset."""
+    try:
+        return getattr(hd.status, f"{name}_name", None)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+
+
 def _ha_units() -> dict[str, str]:
     """UNIT_* string constants from the HA integration's const.py (read with ast: it imports Home Assistant)."""
     tree = ast.parse((HA_DIR / "const.py").read_text(encoding="utf-8"))
@@ -127,7 +138,7 @@ def _ha_units() -> dict[str, str]:
 
 
 def discover() -> list[SettingDef]:
-    device_src = (HA_DIR / "dreame" / "device.py").read_text(encoding="utf-8")
+    device_src = (DREAME_DIR / "device.py").read_text(encoding="utf-8")
     units = _ha_units()
     defs: dict[str, SettingDef] = {}
     for kind in ("select", "switch", "number"):
@@ -292,7 +303,7 @@ def describe(hd: DreameVacuumDevice, d: SettingDef, ns: dict[str, Any]) -> Setti
     else:
         if options and (named := [k for k, v in options.items() if v == raw]):
             value = named[0]
-        elif isinstance(name := getattr(hd.status, f"{d.name}_name", None), str) and name != "unknown":
+        elif isinstance(name := _status_name(hd, d.name), str) and name != "unknown":
             value = name
         else:
             value = raw

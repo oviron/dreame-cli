@@ -41,3 +41,10 @@ packages = [
     "src/dreame_cli",
     "vendor/dreame-vacuum/custom_components/dreame_vacuum/dreame",
 ]
+
+[tool.hatch.build.targets.wheel.force-include]
+# settings.py reads these as source (they import Home Assistant, so they are not packages).
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/const.py" = "dreame_cli/_ha/const.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/select.py" = "dreame_cli/_ha/select.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/switch.py" = "dreame_cli/_ha/switch.py"
+"vendor/dreame-vacuum/custom_components/dreame_vacuum/number.py" = "dreame_cli/_ha/number.py"
