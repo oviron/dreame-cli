@@ -117,7 +117,7 @@ def _entity_descriptions(src: str) -> list[dict[str, Any]]:
 
 
 def _status_name(hd: Any, name: str) -> Any:
-    """Tasshack's readable `<setting>_name`, or None: some of them raise on a model that leaves the raw value unset."""
+    """Tasshack's readable `<setting>_name`, or None: some of them raise on a model without the capability."""
     try:
         return getattr(hd.status, f"{name}_name", None)
     except (TypeError, ValueError, KeyError, AttributeError):
@@ -140,7 +140,8 @@ def _ha_units() -> dict[str, str]:
 def discover() -> list[SettingDef]:
     device_src = (DREAME_DIR / "device.py").read_text(encoding="utf-8")
     units = _ha_units()
-    defs: dict[str, SettingDef] = {}
+    # Keyed by (name, kind): a setting can be a switch on some models and a select on others; `_model_defs` picks one.
+    defs: dict[tuple[str, str], SettingDef] = {}
     for kind in ("select", "switch", "number"):
         for e in _entity_descriptions((HA_DIR / f"{kind}.py").read_text(encoding="utf-8")):
             extras = {
@@ -155,7 +156,7 @@ def discover() -> list[SettingDef]:
                     name = prop_name.lower()
                     setter = _setter(device_src, name)
                     defs.setdefault(
-                        name,
+                        (name, kind),
                         SettingDef(
                             name,
                             kind,
@@ -167,7 +168,7 @@ def discover() -> list[SettingDef]:
                     )
                 case ("DreameVacuumAutoSwitchProperty", prop_name):
                     defs.setdefault(
-                        prop_name.lower(),
+                        (prop_name.lower(), kind),
                         SettingDef(
                             prop_name.lower(),
                             kind,
@@ -182,7 +183,7 @@ def discover() -> list[SettingDef]:
                         continue
                     if setter[1]:
                         defs.setdefault(
-                            key,
+                            (key, kind),
                             SettingDef(
                                 key,
                                 kind,
@@ -196,7 +197,7 @@ def discover() -> list[SettingDef]:
                         # Setter delegates to a helper (e.g. self_clean_area -> set_self_clean_value): read the
                         # value through HA's value_fn, never write it directly.
                         defs.setdefault(
-                            key, SettingDef(key, kind, setter_calls=setter[2], status_backed=True, **extras)
+                            (key, kind), SettingDef(key, kind, setter_calls=setter[2], status_backed=True, **extras)
                         )
     if len(defs) < 50:
         raise RuntimeError(f"only {len(defs)} settings discovered — Tasshack's HA entity files changed shape?")
@@ -396,11 +397,22 @@ def _availability(hd: DreameVacuumDevice, d: SettingDef, ns: dict[str, Any]) -> 
         return None, f"exists_fn not evaluable ({type(ex).__name__}: {ex})"
 
 
+def _model_defs(hd: DreameVacuumDevice, ns: dict[str, Any]) -> list[SettingDef]:
+    """One definition per name: the first kind that exists on this model, else the first one listed."""
+    by_name: dict[str, list[SettingDef]] = {}
+    for d in discover():
+        by_name.setdefault(d.name, []).append(d)
+    return [
+        next((d for d in variants if len(variants) > 1 and _availability(hd, d, ns)[0]), variants[0])
+        for variants in by_name.values()
+    ]
+
+
 def read(device: DreameDevice) -> tuple[DreameVacuumDevice, list[Setting]]:
     hd = headless(device)
     ns = _exists_namespace()
     found = []
-    for d in discover():
+    for d in _model_defs(hd, ns):
         if (s := describe(hd, d, ns)) is None:
             continue
         s.available, s.availability_note = _availability(hd, d, ns)
@@ -441,7 +453,7 @@ def raw_value(hd: DreameVacuumDevice, setting: Setting, text: str) -> Any:
         v = SWITCH_WORDS[text.lower()]
         return bool(v) if isinstance(setting.raw, bool) else v
     if setting.options:
-        options = _options(hd, _def(setting.name))
+        options = _options(hd, _def(setting))
         if text not in options:
             raise ValueError(f"{setting.name} must be one of {setting.options}")
         return options[text]
@@ -451,8 +463,8 @@ def raw_value(hd: DreameVacuumDevice, setting: Setting, text: str) -> Any:
     return int(text)
 
 
-def _def(name: str) -> SettingDef:
-    return next(d for d in discover() if d.name == name)
+def _def(setting: Setting) -> SettingDef:
+    return next(d for d in discover() if (d.name, d.kind) == (setting.name, setting.kind))
 
 
 class SettingWriteUnconfirmed(RuntimeError):
@@ -460,7 +472,7 @@ class SettingWriteUnconfirmed(RuntimeError):
 
 
 def write(device: DreameDevice, setting: Setting, raw: Any) -> Any:
-    d = _def(setting.name)
+    d = _def(setting)
     if d.auto_switch is not None:
         payload = json.dumps({"k": d.auto_switch.value, "v": int(raw)}, separators=(",", ":"))
         result = device.set_props({PropKey(**_mapping(AUTO_SWITCH)): payload})
